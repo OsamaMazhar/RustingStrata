@@ -123,18 +123,18 @@ void tq_put(U16 c, uint e, uint hd, float x, float norm, bool valid, uint bits, 
 }
 float tq_ldkv(U16 c, uint off, uint hd, uint bits) {
     uint we = off % hd, r = off / hd * (hd / 2u + hd / 16u);
-    float norm = float(uint16BitsToHalf(c.v[(r + hd / 2u) / 2u + (we >> 7u)]));
+    float norm = unpackHalf2x16(uint(c.v[(r + hd / 2u) / 2u + (we >> 7u)])).x;
     uint b = uint(U8(uint64_t(c)).v[r + we / 2u]);
     int q = int((we & 1u) == 0u ? b & 15u : b >> 4);
     return rh(tq_centroid(bits, q) * norm);
 }
 uint tq_ldkv2(U16 c, uint off, uint hd, uint bits) {
     uint a0 = off % hd, r = off / hd * (hd / 2u + hd / 16u);
-    float n0 = float(uint16BitsToHalf(c.v[(r + hd / 2u) / 2u + (a0 >> 7u)]));
+    float n0 = unpackHalf2x16(uint(c.v[(r + hd / 2u) / 2u + (a0 >> 7u)])).x;
     uint b = uint(U8(uint64_t(c)).v[r + a0 / 2u]);
     uint lo = f2h(tq_centroid(bits, int(b & 15u)) * n0);
     uint a1 = (off + 1u) % hd;
-    float n1 = float(uint16BitsToHalf(c.v[(r + hd / 2u) / 2u + (a1 >> 7u)]));
+    float n1 = unpackHalf2x16(uint(c.v[(r + hd / 2u) / 2u + (a1 >> 7u)])).x;
     return lo | (f2h(tq_centroid(bits, int(b >> 4)) * n1) << 16);
 }
 uvec2 tq_ldkv4(U16 c, uint off, uint hd, uint bits) {
