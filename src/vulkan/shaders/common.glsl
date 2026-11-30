@@ -129,10 +129,10 @@ void kv_put(U16 c, uint e, uint hd, float x, uint mode) {
     if (mode == 0u) { c.v[e] = uint16_t(f2h(x)); return; }
     if (mode == 3u) {
         uint16_t mnh = uint16_t(f2h(warp_min(x)));
-        float mn = float(uint16BitsToHalf(mnh)), mx = warp_max(x);
+        float mn = unpackHalf2x16(uint(mnh)).x, mx = warp_max(x);
         float d_raw = rcp_d(max(0.0, mx - mn), 3.0);
         uint16_t dh = uint16_t(f2h(d_raw));
-        float d = float(uint16BitsToHalf(dh)), y = d == 0.0 ? 0.0 : rcp_d(x - mn, d), qf = trunc(y);
+        float d = unpackHalf2x16(uint(dh)).x, y = d == 0.0 ? 0.0 : rcp_d(x - mn, d), qf = trunc(y);
         if (abs(y - qf) >= 0.5) qf += sign(y);
         uint uq = uint(clamp(int(qf), 0, 3));
         uint packed = uq
@@ -165,7 +165,7 @@ void kv_put(U16 c, uint e, uint hd, float x, uint mode) {
 }
 // The cache value at offset off. q8/q4/q2: dequantized and rounded once to f16, as ldkv in kernels.cu.
 float ldkv(U16 c, uint off, uint hd, uint mode) {
-    if (mode == 0u) return float(uint16BitsToHalf(c.v[off]));
+    if (mode == 0u) return unpackHalf2x16(uint(c.v[off])).x;
     if (mode == 3u) {
         uint w = off % hd, r = off / hd * (3u * hd / 8u), b = uint(U8(uint64_t(c)).v[r + w / 4u]);
         float d = unpackHalf2x16(uint(c.v[(r + hd / 4u) / 2u + w / 32u])).x;
@@ -203,31 +203,8 @@ uint ldkv2(U16 c, uint off, uint hd, uint mode) {
 }
 // q8/q4/q2 values off .. off + 3 (off % 4 == 0) as two f16 pair words using packed FP16 arithmetic.
 uvec2 ldkv4(U16 c, uint off, uint hd, uint mode) {
-    if (mode == 3u) {
-        uint w = off % hd, r = off / hd * (3u * hd / 8u), b = uint(U8(uint64_t(c)).v[r + w / 4u]);
-        precise f16vec2 d2 = f16vec2(uint16BitsToHalf(c.v[(r + hd / 4u) / 2u + w / 32u]));
-        precise f16vec2 mn2 = f16vec2(uint16BitsToHalf(c.v[(r + hd / 4u + hd / 16u) / 2u + w / 32u]));
-        precise f16vec2 m = f16vec2(1024.0hf);
-        precise f16vec2 a = fma(unpackFloat2x16(((b & 3u) | ((b & 12u) << 14)) | 0x64006400u) - m, d2, mn2);
-        precise f16vec2 z = fma(unpackFloat2x16((((b >> 4) & 3u) | ((b & 0xc0u) << 10)) | 0x64006400u) - m, d2, mn2);
-        return uvec2(packFloat2x16(a), packFloat2x16(z));
-    }
-    if (mode == 2u) {
-        uint w = off % hd, r = off / hd * (hd / 2 + hd / 16), b = uint(c.v[(r + w / 2) / 2]);
-        float16_t d = uint16BitsToHalf(c.v[(r + hd / 2) / 2 + w / 32]);
-        precise f16vec2 m = f16vec2(1032.0hf);
-        precise f16vec2 a = (unpackFloat2x16(((b & 0x000Fu) | ((b & 0x00F0u) << 12)) | 0x64006400u) - m) * d;
-        precise f16vec2 z = (unpackFloat2x16((((b >> 8) & 0x000Fu) | ((b & 0xF000u) << 4)) | 0x64006400u) - m) * d;
-        return uvec2(packFloat2x16(a), packFloat2x16(z));
-    }
-    if (hd % 64 != 0) return uvec2(ldkv2(c, off, hd, mode), ldkv2(c, off + 2, hd, mode));
-    uint w = off % hd, r = off / hd * (hd + hd / 16), b = U32(uint64_t(c)).v[(r + w) / 4];
-    // q + 128 as the low mantissa bits of 1024 gives the f16 1152 + q, so q comes out exact without int -> float
-    // converts. The f16 product q * d is rounded once, as rh(float(q) * d).
-    uint x = b ^ 0x80808080u, lo = (x & 0xffu) | (x & 0xff00u) << 8, hi = (x >> 16 & 0xffu) | (x >> 8 & 0xff0000u);
-    float16_t d = uint16BitsToHalf(c.v[(r + hd) / 2 + w / 32]);
-    precise f16vec2 m = f16vec2(1152.0hf), a = (unpackFloat2x16(lo | 0x64006400u) - m) * d, z = (unpackFloat2x16(hi | 0x64006400u) - m) * d;
-    return uvec2(packFloat2x16(a), packFloat2x16(z));
+    // pascal-no-f16: f32 path (ldkv2) instead of packed FP16 arithmetic, for devices without shaderFloat16
+    return uvec2(ldkv2(c, off, hd, mode), ldkv2(c, off + 2, hd, mode));
 }
 
 // sin and cos of theta = pos * ts^i (ts = base^(-2 / n_rot) from the host) in f64, as the CPU and CUDA take them
